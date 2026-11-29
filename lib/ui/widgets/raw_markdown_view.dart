@@ -10,6 +10,7 @@ import '../../services/readability_service.dart';
 import '../../theme/app_theme.dart';
 import '../readability_style.dart';
 import 'editor_indent.dart';
+import 'editor_lists.dart';
 
 class RawMarkdownView extends StatefulWidget {
   final DocumentModel document;
@@ -323,21 +324,27 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
                     padding: EdgeInsets.only(left: textLeft),
                     // Tab and Shift+Tab indent and outdent, as in code
                     // editors, instead of moving focus (the app-wide
-                    // default). Other shortcuts and the mouse still leave
-                    // the editor.
+                    // default). On a list line they nest and un-nest the
+                    // item instead. Other shortcuts and the mouse still
+                    // leave the editor.
                     child: CallbackShortcuts(
                       bindings: <ShortcutActivator, VoidCallback>{
                         const SingleActivator(LogicalKeyboardKey.tab): () =>
-                            _applyEdit(indentText),
+                            _applyEdit(
+                              (v) => indentListItem(v) ?? indentText(v),
+                            ),
                         const SingleActivator(
                           LogicalKeyboardKey.tab,
                           shift: true,
-                        ): () =>
-                            _applyEdit(outdentText),
+                        ): () => _applyEdit(
+                          (v) => outdentListItem(v) ?? outdentText(v),
+                        ),
                       },
                       child: TextField(
                         key: _fieldKey,
                         controller: _textController,
+                        // Return continues lists and keeps indentation.
+                        inputFormatters: [ListContinuationFormatter()],
                         focusNode: _focusNode,
                         maxLines: null,
                         keyboardType: TextInputType.multiline,

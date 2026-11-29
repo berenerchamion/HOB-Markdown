@@ -80,6 +80,63 @@ void main() {
       await tester.pump(const Duration(seconds: 6)); // review resume timer
     });
 
+    testWidgets('Return continues a list and Tab nests it in the editor', (
+      WidgetTester tester,
+    ) async {
+      final doc = DocumentModel(
+        path: '/test/list.md',
+        fileName: 'list.md',
+        content: '- one',
+        byteSize: 5,
+        headings: const [],
+        wordCount: 1,
+        charCount: 5,
+        lineCount: 1,
+        readingTimeMinutes: 0.1,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(),
+          home: Scaffold(
+            body: RawMarkdownView(document: doc, scaleFactor: 1.0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      final controller = tester
+          .widget<TextField>(find.byType(TextField))
+          .controller!;
+      controller.selection = const TextSelection.collapsed(offset: 5);
+      await tester.pump();
+
+      // The text field reports a typed newline; the editor turns it into a
+      // new list item.
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '- one\n',
+          selection: TextSelection.collapsed(offset: 6),
+        ),
+      );
+      await tester.pump();
+      expect(controller.text, '- one\n- ');
+
+      // Tab on the new item nests it under "one".
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(controller.text, '- one\n  - ');
+      expect(controller.selection.baseOffset, controller.text.length);
+
+      // Shift+Tab brings it back out.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(controller.text, '- one\n- ');
+      await tester.pump(const Duration(seconds: 6)); // review resume timer
+    });
+
     testWidgets('renders line numbers gutter and text editor', (
       WidgetTester tester,
     ) async {
