@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hob_markdown_reader/theme/app_theme.dart';
@@ -38,5 +38,33 @@ void main() {
     expect(sheet.h1?.fontWeight, FontWeight.w600);
     expect(sheet.h2?.fontWeight, FontWeight.w600);
     expect(sheet.code?.fontFamily, AppTheme.codeFontFamily);
+  });
+
+  // flutter_markdown_plus fills unset styles from the old Material Theme,
+  // which it can't see under material_ui, so it falls back to the default
+  // light theme. These styles must come from our theme instead.
+  testWidgets('markdown style sheet sets theme-derived styles itself', (
+    tester,
+  ) async {
+    late MarkdownStyleSheet sheet;
+    late ColorScheme colorScheme;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme(),
+        home: Builder(
+          builder: (context) {
+            colorScheme = Theme.of(context).colorScheme;
+            sheet = AppTheme.markdownStyleSheet(context, scaleFactor: 1);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    final codeblock = sheet.codeblockDecoration;
+    expect(codeblock, isA<BoxDecoration>());
+    expect((codeblock! as BoxDecoration).color, isNull);
+    expect(sheet.codeblockPadding, isNotNull);
+    expect(sheet.checkbox?.color, colorScheme.primary);
+    expect(sheet.img?.color, isNotNull);
   });
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 class AppTheme {
@@ -257,6 +257,24 @@ class AppTheme {
         borderRadius: const BorderRadius.horizontal(right: Radius.circular(10)),
         border: Border(left: BorderSide(color: blockquoteBar, width: 4)),
       ),
+
+      // Every style flutter_markdown_plus would otherwise derive from a theme
+      // is set here. The package still uses the old
+      // package:flutter/material.dart, whose Theme is a separate class from
+      // material_ui's, so for anything left unset it falls back to Flutter's
+      // default light theme (a white box behind code blocks in dark mode).
+
+      // Fenced code blocks: CodeBlockBuilder draws its own card, so the
+      // package's wrapper stays transparent.
+      codeblockPadding: const EdgeInsets.all(8),
+      codeblockDecoration: const BoxDecoration(),
+
+      // Task-list checkboxes and image alt text.
+      checkbox: TextStyle(
+        fontSize: 16 * scaleFactor,
+        color: colorScheme.primary,
+      ),
+      img: TextStyle(fontSize: 16 * scaleFactor, color: bodyColor),
 
       // Lists
       listBullet: TextStyle(

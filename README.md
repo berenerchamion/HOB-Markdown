@@ -9,14 +9,14 @@ I created and edited this file in the HOB Markdown app!!
 [![CI](https://img.shields.io/github/actions/workflow/status/berenerchamion/HOB-Markdown/ci.yml?branch=main&label=CI&logo=github)](https://github.com/berenerchamion/HOB-Markdown/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fberenerchamion.github.io%2FHOB-Markdown%2Fcoverage.json)](https://berenerchamion.github.io/HOB-Markdown/)
 [![Release](https://img.shields.io/github/v/release/berenerchamion/HOB-Markdown?include_prereleases&logo=github)](https://github.com/berenerchamion/HOB-Markdown/releases)
-[![Flutter](https://img.shields.io/badge/Flutter-3.47%2B-02569B?logo=flutter&logoColor=white)](https://docs.flutter.dev/)
+[![Flutter](https://img.shields.io/badge/Flutter-3.50%2B-02569B?logo=flutter&logoColor=white)](https://docs.flutter.dev/)
 [![Platform](https://img.shields.io/badge/macOS-primary-black?logo=apple&logoColor=white)](#getting-started)
 
 ## Getting Started
 
 This project is primarily optimized for use on macOS desktop because that is where I primarily use markdown files. The other platforms (Linux, android, iOS, Windows, etc.) should work, but this will not be optimized for them.
 
-If you want to try this out, it is pretty easy. You'll need to have the XCode and Flutter tool chains installed and functioning properly. Basically that means a "flutter doctor" will come back with an all good. I will be keeeping this at the latest version of Flutter (3.47+ at the time of writing). 
+If you want to try this out, it is pretty easy. You'll need to have the XCode and Flutter tool chains installed and functioning properly. Basically that means a "flutter doctor" will come back with an all good. I will be keeeping this at the latest version of Flutter (3.50+ at the time of writing). 
 
 When you have Flutter working, grab the code, go to the project root and start it up with `flutter run -d macos` and it should start up. The first startup will be a little slow as it gets dependencies and such downloaded. 
 

@@ -1,7 +1,7 @@
 import 'dart:ui';
 
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class DropTargetZone extends StatefulWidget {
   final Widget child;
