@@ -34,7 +34,7 @@ class AppMenuBar extends StatelessWidget {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Image.asset(
-                      'assets/icon/master_icon.png',
+                      'assets/icon/about_icon.png',
                       width: 32,
                       height: 32,
                       fit: BoxFit.cover,

@@ -14,7 +14,9 @@ I created and edited this file in the HOB Markdown app!!
 
 ## Getting Started
 
-This project is primarily optimized for use on macOS desktop because that is where I primarily use markdown files. The other platforms (Linux, android, iOS, Windows, etc.) should work, but this will not be optimized for them.
+This project is primarily optimized for use on macOS desktop because that is where I primarily use markdown files. Windows and Linux builds are compiled and tested automatically on every change, but I don't use them day to day, so they get less love. Android, iOS and web are not supported.
+
+The macOS build is Apple Silicon (M1 and later) only. Dropping Intel support cut the app's size roughly in half. If you are on an Intel Mac, delete the `EXCLUDED_ARCHS = x86_64` line in `macos/Runner/Configs/AppInfo.xcconfig` before you build, and it will build for Intel too.
 
 If you want to try this out, it is pretty easy. You'll need to have the XCode and Flutter tool chains installed and functioning properly. Basically that means a "flutter doctor" will come back with an all good. I will be keeeping this at the latest version of Flutter (3.50+ at the time of writing). 
 
@@ -54,7 +56,7 @@ To build a clean non-debug release that can be dropped in your applications fold
 
 `flutter build macos --release`
 
-The release will be quite a bit smaller than a debug release - should be around 36MB in size. It is configured to be a an option on the macOS menus to auto-open Markdown files. You can set it as the default if you like. 
+The release will be quite a bit smaller than a debug release - should be around 35MB in size, because it only includes Apple Silicon code (a universal build with Intel code is about 66MB). It is configured to be a an option on the macOS menus to auto-open Markdown files. You can set it as the default if you like. 
 
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,

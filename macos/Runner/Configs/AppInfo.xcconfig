@@ -12,3 +12,9 @@ PRODUCT_BUNDLE_IDENTIFIER = com.hob.markdown
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 House of Beor, LLC. 
+
+// Apple Silicon only (decided 2026-11-22). Flutter reads EXCLUDED_ARCHS from
+// the project and passes it to xcodebuild, so this works for everyone who
+// builds from source, unlike the per-machine
+// `flutter config --enable-macos-arm64-only`.
+EXCLUDED_ARCHS = x86_64

@@ -282,7 +282,10 @@ class AppTheme {
         color: colorScheme.primary,
         fontWeight: FontWeight.bold,
       ),
-      listBulletPadding: const EdgeInsets.only(right: 10),
+      // The marker column is listIndent (24, the package default) plus this
+      // padding, with "•" centred in the 24 and numbers right-aligned. 4 keeps
+      // the dot about as close to the text as a word space; "10." still fits.
+      listBulletPadding: const EdgeInsets.only(right: 4),
 
       // Horizontal Rule
       horizontalRuleDecoration: BoxDecoration(

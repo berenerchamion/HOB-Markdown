@@ -37,7 +37,7 @@ class PrintService {
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       color: #24292f;
-      line-height: 1.6;
+      line-height: 1.5;
       font-size: 11pt;
       margin: 0;
       padding: 0;
@@ -75,8 +75,12 @@ class PrintService {
       padding-left: 24px;
     }
 
+    /* htmltopdfwidgets 2.2 never applies an li's own margin, and turns
+       line-height into space between wrapped lines only, never after the last
+       one. A tighter line-height keeps a wrapped item's lines about as far
+       apart as separate items, and keeps the bullet level with the text. */
     li {
-      margin-bottom: 4px;
+      line-height: 1.3;
     }
 
     code {
@@ -163,21 +167,29 @@ class PrintService {
   Future<pw.Font> _loadFont(String asset) async =>
       pw.Font.ttf(await rootBundle.load(asset));
 
-  //Sends the formatted docutment to the printer after making adjustments for available fonts.
+  /// Sends the document to the native print dialog as a PDF.
+  ///
+  /// Body text uses the same Inter faces as the screen, so printouts match the
+  /// app. Code is set in the PDF library's built-in Courier: htmltopdfwidgets'
+  /// new engine hardcodes it and ignores any font resolver. Courier only covers
+  /// Latin-1, so JetBrains Mono comes first in the fallback list: box-drawing
+  /// trees, arrows, Greek and Cyrillic in code blocks then print in a font of
+  /// the same character width instead of as empty boxes. Symbols and emoji
+  /// fall back to the bundled Noto faces.
   Future<bool> printDocument(DocumentModel document) async {
     // U+FE0F is an invisible emoji-presentation selector; no font draws it.
     final html = generateHtml(document).replaceAll('\uFE0F', '');
 
-    final regular = await _loadFont('assets/fonts/NotoSans-Regular.ttf');
-    final bold = await _loadFont('assets/fonts/NotoSans-Bold.ttf');
-    final italic = await _loadFont('assets/fonts/NotoSans-Italic.ttf');
-    final boldItalic = await _loadFont('assets/fonts/NotoSans-BoldItalic.ttf');
-    final mono = await _loadFont('assets/fonts/NotoSansMono-Regular.ttf');
+    final regular = await _loadFont('assets/fonts/Inter-Regular.ttf');
+    final bold = await _loadFont('assets/fonts/Inter-Bold.ttf');
+    final italic = await _loadFont('assets/fonts/Inter-Italic.ttf');
+    final boldItalic = await _loadFont('assets/fonts/Inter-BoldItalic.ttf');
+    final mono = await _loadFont('assets/fonts/JetBrainsMono-Regular.ttf');
     final symbols = await _loadFont(
       'assets/fonts/NotoSansSymbols2-Regular.ttf',
     );
     final emoji = await _loadFont('assets/fonts/NotoEmoji-Regular.ttf');
-    final fallback = [symbols, emoji];
+    final fallback = [mono, symbols, emoji];
 
     try {
       return await Printing.layoutPdf(
@@ -187,19 +199,6 @@ class PrintService {
           final widgets = await HTMLToPdf().convert(
             html,
             fontFallback: fallback,
-            fontResolver: (family, isBold, isItalic) {
-              debugPrint(
-                'font requested: $family bold=$isBold italic=$isItalic',
-              );
-              if (family.toLowerCase().contains('mono') ||
-                  family.toLowerCase().contains('courier')) {
-                return mono;
-              }
-              if (isBold && isItalic) return boldItalic;
-              if (isBold) return bold;
-              if (isItalic) return italic;
-              return regular;
-            },
           );
           pdf.addPage(
             pw.MultiPage(
