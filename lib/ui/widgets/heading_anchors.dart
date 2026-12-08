@@ -4,6 +4,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../services/markdown_alerts.dart';
+import '../search_style.dart';
 
 /// Where headings sit in the rendered view, so the outline can scroll to
 /// them exactly.
@@ -37,6 +38,29 @@ class HeadingAnchors {
   /// evenly.
   List<(double, double)> _knots = const [];
 
+  /// First line (counting from one) of each block, by block number, when
+  /// every block was matched to the list; null otherwise.
+  List<int>? _blockStarts;
+
+  /// The list item of the block that holds source [line] (counting from
+  /// one), and that block's first line, or null unless every block was
+  /// matched to the list.
+  (int, int)? blockOfLine(int line) {
+    final starts = _blockStarts;
+    if (starts == null || starts.isEmpty || line < starts.first) return null;
+    var lo = 0;
+    var hi = starts.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= line) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return (2 * lo, starts[lo]);
+  }
+
   void _index(List<Widget> items) {
     _itemOfLine.clear();
     _headingItems.clear();
@@ -57,6 +81,7 @@ class HeadingAnchors {
     final knots = <(double, double)>[];
     final blocks = record == null ? null : _blockLines(items, record);
     final lineCount = record?.lines.length;
+    _blockStarts = blocks?.map((b) => b.$1 + 1).toList();
     if (blocks != null) {
       for (var k = 0; k < blocks.length; k++) {
         final (start, end) = blocks[k];
@@ -304,9 +329,18 @@ class AnchoredMarkdown extends Markdown {
     super.builders,
     super.padding,
     super.controller,
+    this.searchQuery = '',
+    this.currentMatch,
   }) : super(blockSyntaxes: anchoredBlockSyntaxes);
 
   final HeadingAnchors anchors;
+
+  /// Text to highlight wherever it shows, ignoring case; empty for none.
+  final String searchQuery;
+
+  /// The current match as (list item, which match within the item counting
+  /// from zero), highlighted more strongly.
+  final (int, int)? currentMatch;
 
   @override
   Map<String, MarkdownElementBuilder> get builders => {
@@ -325,7 +359,16 @@ class AnchoredMarkdown extends Markdown {
       shrinkWrap: shrinkWrap,
       children: [
         for (var i = 0; i < items.length; i++)
-          _ItemSlot(index: i, anchors: anchors, child: items[i]),
+          _ItemSlot(
+            index: i,
+            anchors: anchors,
+            child: _MatchHighlights(
+              query: searchQuery,
+              current: currentMatch?.$1 == i ? currentMatch!.$2 : null,
+              brightness: Theme.of(context).brightness,
+              child: items[i],
+            ),
+          ),
       ],
     );
   }
@@ -372,6 +415,98 @@ class _ItemSlotState extends State<_ItemSlot> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// Highlights search matches in an item's text by painting over where the
+/// text is laid out, the way a browser's find does. The markdown isn't
+/// parsed again for each query, and matches show in code, tables and links
+/// alike. Always in the tree, so starting a search doesn't rebuild items.
+class _MatchHighlights extends SingleChildRenderObjectWidget {
+  const _MatchHighlights({
+    required this.query,
+    required this.current,
+    required this.brightness,
+    required super.child,
+  });
+
+  final String query;
+  final int? current;
+  final Brightness brightness;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMatchHighlights(query, current, brightness);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderMatchHighlights renderObject,
+  ) {
+    renderObject
+      ..query = query
+      ..current = current
+      ..brightness = brightness;
+  }
+}
+
+class _RenderMatchHighlights extends RenderProxyBox {
+  _RenderMatchHighlights(this._query, this._current, this._brightness);
+
+  String _query;
+  set query(String value) {
+    if (value == _query) return;
+    _query = value;
+    markNeedsPaint();
+  }
+
+  int? _current;
+  set current(int? value) {
+    if (value == _current) return;
+    _current = value;
+    markNeedsPaint();
+  }
+
+  Brightness _brightness;
+  set brightness(Brightness value) {
+    if (value == _brightness) return;
+    _brightness = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    final root = child;
+    if (root == null || _query.trim().isEmpty) return;
+    final canvas = context.canvas;
+    final normal = Paint()
+      ..color = searchMatchColor(_brightness, current: false);
+    final strong = Paint()
+      ..color = searchMatchColor(_brightness, current: true);
+    var count = 0;
+    void visit(RenderObject node) {
+      if (node is RenderParagraph) {
+        if (!node.attached || !node.hasSize) return;
+        final text = node.text.toPlainText(includeSemanticsLabels: false);
+        final transform = node.getTransformTo(this);
+        for (final (start, end) in searchMatchRanges(text, _query)) {
+          final paint = count == _current ? strong : normal;
+          count++;
+          final boxes = node.getBoxesForSelection(
+            TextSelection(baseOffset: start, extentOffset: end),
+          );
+          for (final box in boxes) {
+            final rect = MatrixUtils.transformRect(transform, box.toRect());
+            canvas.drawRect(rect.shift(offset), paint);
+          }
+        }
+        return;
+      }
+      node.visitChildren(visit);
+    }
+
+    visit(root);
+  }
 }
 
 /// An invisible, zero-size marker at the start of a heading, carrying the

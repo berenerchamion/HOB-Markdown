@@ -492,15 +492,100 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return active;
   }
 
-  int _calculateSearchMatches(String content, String query) {
-    if (query.trim().isEmpty) return 0;
-    try {
-      return RegExp(
-        RegExp.escape(query),
-        caseSensitive: false,
-      ).allMatches(content).length;
-    } catch (_) {
-      return 0;
+  void _nextSearchMatch() {
+    if (!widget.controller.isSearching) return;
+    widget.controller.nextSearchMatch();
+    _scrollToSearchMatch();
+  }
+
+  void _previousSearchMatch() {
+    if (!widget.controller.isSearching) return;
+    widget.controller.previousSearchMatch();
+    _scrollToSearchMatch();
+  }
+
+  /// Where a search match is put: a third of the way down the view, so the
+  /// lines around it show too.
+  static const double _matchShare = 1 / 3;
+
+  /// Scrolls to the line holding the current search match. Split view
+  /// scrolls the source pane and lets the rendered pane follow.
+  void _scrollToSearchMatch() {
+    final doc = widget.controller.currentDocument;
+    final index = widget.controller.currentSearchMatch;
+    if (doc == null || index < 0) return;
+    final line = _lineOf(doc.content, widget.controller.searchMatches[index]);
+
+    _navigation++; // stops an outline pick still settling
+    _navigating = false;
+    switch (widget.controller.viewMode) {
+      case ViewMode.source:
+        _revealSourceLine(_scrollController, line);
+      case ViewMode.split:
+        _sourceTakesLead();
+        _revealSourceLine(_sourceScrollController, line);
+      case ViewMode.rendered:
+        _revealRenderedLine(line.toDouble(), ++_follow);
+    }
+  }
+
+  void _revealSourceLine(ScrollController controller, int line) {
+    if (!controller.hasClients) return;
+    final exact = _sourceLines.offsetOf(line);
+    if (exact == null) return;
+    final position = controller.position;
+    controller.animateTo(
+      (exact - position.viewportDimension * _matchShare).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      ),
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeInOutCubic,
+    );
+  }
+
+  /// Scrolls the rendered view to source line [line], matched block by
+  /// block, stepping through the lazily built list first if its block isn't
+  /// laid out yet.
+  Future<void> _revealRenderedLine(double line, int follow) async {
+    for (var attempt = 0; attempt < 8; attempt++) {
+      if (follow != _follow || !mounted || !_scrollController.hasClients) {
+        return;
+      }
+      final exact = _headingAnchors.offsetOfLine(line);
+      if (exact != null) {
+        final position = _scrollController.position;
+        await _scrollController.animateTo(
+          (exact - position.viewportDimension * _matchShare).clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          ),
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeInOutCubic,
+        );
+        return;
+      }
+      final item = _headingAnchors.itemAtLine(line);
+      if (item == null) {
+        // Nothing to match blocks by: go by the line's share of the
+        // document instead.
+        final doc = widget.controller.currentDocument;
+        final total = doc == null ? 0 : _lineCount(doc);
+        if (attempt == 0 && total > 0) {
+          final position = _scrollController.position;
+          await _scrollController.animateTo(
+            (position.maxScrollExtent * (line - 1) / total).clamp(
+              position.minScrollExtent,
+              position.maxScrollExtent,
+            ),
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeInOutCubic,
+          );
+        }
+        return;
+      }
+      if (!_stepTowardsItem(item)) return;
+      await WidgetsBinding.instance.endOfFrame;
     }
   }
 
@@ -613,6 +698,22 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   control: true,
                 ): () =>
                     widget.controller.toggleSearching(),
+
+                // Next and previous search match: Cmd+G / Shift+Cmd+G
+                const SingleActivator(LogicalKeyboardKey.keyG, meta: true):
+                    _nextSearchMatch,
+                const SingleActivator(
+                  LogicalKeyboardKey.keyG,
+                  meta: true,
+                  shift: true,
+                ): _previousSearchMatch,
+                const SingleActivator(LogicalKeyboardKey.keyG, control: true):
+                    _nextSearchMatch,
+                const SingleActivator(
+                  LogicalKeyboardKey.keyG,
+                  control: true,
+                  shift: true,
+                ): _previousSearchMatch,
 
                 // Settings: Ctrl+, (on macOS, Cmd+, comes from the app menu)
                 const SingleActivator(
@@ -782,12 +883,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             top: 12,
                             right: 24,
                             child: SearchBarOverlay(
-                              matchCount: _calculateSearchMatches(
-                                doc.content,
-                                widget.controller.searchQuery,
-                              ),
-                              onSearchChanged: (query) =>
-                                  widget.controller.setSearchQuery(query),
+                              matchCount:
+                                  widget.controller.searchMatches.length,
+                              currentMatch:
+                                  widget.controller.currentSearchMatch,
+                              onSearchChanged: (query) {
+                                widget.controller.setSearchQuery(query);
+                                _scrollToSearchMatch();
+                              },
+                              onNext: _nextSearchMatch,
+                              onPrevious: _previousSearchMatch,
                               onClose: () => widget.controller.clearSearch(),
                             ),
                           ),
@@ -811,6 +916,49 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  /// The query to highlight: only while the search bar is open.
+  String get _highlightQuery =>
+      widget.controller.isSearching ? widget.controller.searchQuery : '';
+
+  /// Where the current search match starts in the source, or null.
+  int? get _currentMatchOffset {
+    final index = widget.controller.currentSearchMatch;
+    if (!widget.controller.isSearching || index < 0) return null;
+    return widget.controller.searchMatches[index];
+  }
+
+  /// The current search match in the rendered view: the list item of the
+  /// block that holds it, and which match it is within that block. Null if
+  /// the blocks couldn't be matched to the source.
+  (int, int)? _currentRenderedMatch(DocumentModel doc) {
+    final offset = _currentMatchOffset;
+    if (offset == null) return null;
+    final block = _headingAnchors.blockOfLine(_lineOf(doc.content, offset));
+    if (block == null) return null;
+    final (item, startLine) = block;
+    var blockStart = 0;
+    for (var line = 1; line < startLine; line++) {
+      blockStart = doc.content.indexOf('\n', blockStart) + 1;
+    }
+    final before = widget.controller.searchMatches
+        .where((m) => m >= blockStart && m < offset)
+        .length;
+    return (item, before);
+  }
+
+  /// The line (counting from one) that holds character [offset].
+  static int _lineOf(String content, int offset) {
+    var line = 1;
+    for (
+      var i = content.indexOf('\n');
+      i >= 0 && i < offset;
+      i = content.indexOf('\n', i + 1)
+    ) {
+      line++;
+    }
+    return line;
+  }
+
   Widget _buildDocumentView(dynamic doc) {
     switch (widget.controller.viewMode) {
       case ViewMode.rendered:
@@ -820,6 +968,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
           scrollController: _scrollController,
           onNavigateToHeading: _scrollToHeading,
           headingAnchors: _headingAnchors,
+          searchQuery: _highlightQuery,
+          currentSearchMatch: _currentRenderedMatch(doc),
         );
       case ViewMode.split:
         return SplitView(
@@ -832,6 +982,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
           sourceLines: _sourceLines,
           onSourceActivity: _sourceTakesLead,
           onRenderedActivity: _renderedTakesLead,
+          searchQuery: _highlightQuery,
+          currentSearchOffset: _currentMatchOffset,
+          currentRenderedMatch: _currentRenderedMatch(doc),
           onContentChanged: (text) {
             // Typing scrolls the source pane to the cursor, so it leads.
             _sourceTakesLead();
@@ -847,6 +1000,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
           onChanged: (text) => widget.controller.updateContent(text),
           review: widget.controller.readabilityReport,
           lineOffsets: _sourceLines,
+          searchQuery: _highlightQuery,
+          currentSearchOffset: _currentMatchOffset,
         );
     }
   }

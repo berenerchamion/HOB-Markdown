@@ -29,6 +29,14 @@ class SplitView extends StatelessWidget {
   /// Called when the pointer scrolls, drags or clicks in the rendered pane.
   final VoidCallback? onRenderedActivity;
 
+  /// Text to highlight in both panes; empty for none.
+  final String searchQuery;
+
+  /// The current match: where it starts in the source, and as (list item,
+  /// which match within it) in the rendered pane.
+  final int? currentSearchOffset;
+  final (int, int)? currentRenderedMatch;
+
   const SplitView({
     super.key,
     required this.document,
@@ -42,6 +50,9 @@ class SplitView extends StatelessWidget {
     this.sourceLines,
     this.onSourceActivity,
     this.onRenderedActivity,
+    this.searchQuery = '',
+    this.currentSearchOffset,
+    this.currentRenderedMatch,
   });
 
   /// Notices the pointer at work in a pane without taking part in it.
@@ -77,6 +88,8 @@ class SplitView extends StatelessWidget {
                 onChanged: onContentChanged,
                 review: review,
                 lineOffsets: sourceLines,
+                searchQuery: searchQuery,
+                currentSearchOffset: currentSearchOffset,
               ),
             ),
           ),
@@ -102,6 +115,8 @@ class SplitView extends StatelessWidget {
                 scrollController: scrollController,
                 onNavigateToHeading: onNavigateToHeading,
                 headingAnchors: headingAnchors,
+                searchQuery: searchQuery,
+                currentSearchMatch: currentRenderedMatch,
               ),
             ),
           ),

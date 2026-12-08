@@ -51,6 +51,54 @@ class ReaderController extends ChangeNotifier {
   List<String> get recentFiles => List.unmodifiable(_recentFiles);
   bool get isSearching => _isSearching;
   String get searchQuery => _searchQuery;
+
+  /// Where the search query occurs in the document, as character offsets,
+  /// ignoring case. Cached per query and content.
+  List<int> get searchMatches {
+    final content = _currentDocument?.content ?? '';
+    if (!identical(content, _matchedContent) || _searchQuery != _matchedQuery) {
+      _matchedContent = content;
+      _matchedQuery = _searchQuery;
+      _matches = _searchQuery.trim().isEmpty
+          ? const []
+          : [
+              for (final match in RegExp(
+                RegExp.escape(_searchQuery),
+                caseSensitive: false,
+              ).allMatches(content))
+                match.start,
+            ];
+    }
+    return _matches;
+  }
+
+  String? _matchedContent;
+  String? _matchedQuery;
+  List<int> _matches = const [];
+
+  int _searchIndex = 0;
+
+  /// The match the search is on, counting from zero, or -1 if nothing
+  /// matches. Stays in range when an edit removes matches.
+  int get currentSearchMatch {
+    final count = searchMatches.length;
+    if (count == 0) return -1;
+    return _searchIndex.clamp(0, count - 1);
+  }
+
+  /// Moves to the next match, wrapping round to the first.
+  void nextSearchMatch() => _stepSearch(1);
+
+  /// Moves to the previous match, wrapping round to the last.
+  void previousSearchMatch() => _stepSearch(-1);
+
+  void _stepSearch(int step) {
+    final count = searchMatches.length;
+    if (count == 0) return;
+    _searchIndex = (currentSearchMatch + step) % count;
+    notifyListeners();
+  }
+
   bool get isDirty => _isDirty;
   bool get isHelpWindowOpen => _isHelpWindowOpen;
   bool get hasDocument => _currentDocument != null;
@@ -281,6 +329,7 @@ class ReaderController extends ChangeNotifier {
 
   void setSearchQuery(String query) {
     _searchQuery = query;
+    _searchIndex = 0;
     notifyListeners();
   }
 

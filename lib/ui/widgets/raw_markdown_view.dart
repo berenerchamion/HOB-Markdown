@@ -9,6 +9,7 @@ import '../../models/readability_settings.dart';
 import '../../services/readability_service.dart';
 import '../../theme/app_theme.dart';
 import '../readability_style.dart';
+import '../search_style.dart';
 import 'editor_indent.dart';
 import 'editor_lists.dart';
 
@@ -24,6 +25,12 @@ class RawMarkdownView extends StatefulWidget {
   /// Lets the outline find where lines are laid out. Optional.
   final SourceLineOffsets? lineOffsets;
 
+  /// Text to highlight wherever it occurs, ignoring case; empty for none.
+  final String searchQuery;
+
+  /// Where the current search match starts, highlighted more strongly.
+  final int? currentSearchOffset;
+
   const RawMarkdownView({
     super.key,
     required this.document,
@@ -32,6 +39,8 @@ class RawMarkdownView extends StatefulWidget {
     this.onChanged,
     this.review,
     this.lineOffsets,
+    this.searchQuery = '',
+    this.currentSearchOffset,
   });
 
   @override
@@ -112,7 +121,9 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
   void initState() {
     super.initState();
     _textController = _ReviewTextController(text: widget.document.content)
-      ..review = widget.review;
+      ..review = widget.review
+      ..searchQuery = widget.searchQuery
+      ..currentSearchOffset = widget.currentSearchOffset;
     _lineStarts = _computeLineStarts(widget.document.content);
     _lastText = widget.document.content;
     _textController.addListener(_handleTextChange);
@@ -130,7 +141,10 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
     }
     // No notify needed: this widget is rebuilding anyway, which rebuilds the
     // TextField and asks the controller for fresh spans.
-    _textController.review = widget.review;
+    _textController
+      ..review = widget.review
+      ..searchQuery = widget.searchQuery
+      ..currentSearchOffset = widget.currentSearchOffset;
     // If the document content was updated externally (e.g. file reload/open)
     if (widget.document.content != _textController.text &&
         widget.document.path != oldWidget.document.path) {
@@ -666,6 +680,11 @@ class _ReviewTextController extends TextEditingController {
   /// True while someone is typing, so highlights stay out of the way.
   bool reviewPaused = false;
 
+  /// Search matches are highlighted even while typing, so the count and
+  /// the highlights always agree.
+  String searchQuery = '';
+  int? currentSearchOffset;
+
   // Where two highlights overlap, the more specific one wins: a passive
   // phrase or a repeated opening shows on top of its long sentence.
   static int _priority(ReadabilityCheck check) => switch (check) {
@@ -679,11 +698,7 @@ class _ReviewTextController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
-    final report = review;
-    if (report == null ||
-        reviewPaused ||
-        report.source != text ||
-        (withComposing && value.isComposingRangeValid)) {
+    if (withComposing && value.isComposingRangeValid) {
       return super.buildTextSpan(
         context: context,
         style: style,
@@ -693,14 +708,27 @@ class _ReviewTextController extends TextEditingController {
 
     final brightness = Theme.of(context).brightness;
     final ranges = <({int start, int end, int priority, Color color})>[];
-    for (final issue in report.issues) {
-      final color = readabilityHighlightColor(issue.check, brightness);
-      if (color == null || issue.end <= issue.start) continue;
+    final report = review;
+    if (report != null && !reviewPaused && report.source == text) {
+      for (final issue in report.issues) {
+        final color = readabilityHighlightColor(issue.check, brightness);
+        if (color == null || issue.end <= issue.start) continue;
+        ranges.add((
+          start: issue.start,
+          end: issue.end,
+          priority: _priority(issue.check),
+          color: color,
+        ));
+      }
+    }
+    // Search matches show on top of review highlights.
+    for (final (start, end) in searchMatchRanges(text, searchQuery)) {
+      final current = start == currentSearchOffset;
       ranges.add((
-        start: issue.start,
-        end: issue.end,
-        priority: _priority(issue.check),
-        color: color,
+        start: start,
+        end: end,
+        priority: current ? 3 : 2,
+        color: searchMatchColor(brightness, current: current),
       ));
     }
     if (ranges.isEmpty) {

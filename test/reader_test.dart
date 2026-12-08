@@ -10,12 +10,14 @@ import 'package:hob_markdown_reader/services/file_service.dart';
 import 'package:hob_markdown_reader/services/markdown_parser_service.dart';
 import 'package:hob_markdown_reader/state/reader_controller.dart';
 import 'package:hob_markdown_reader/theme/app_theme.dart';
+import 'package:hob_markdown_reader/ui/search_style.dart';
 import 'package:hob_markdown_reader/ui/reader_screen.dart';
 import 'package:hob_markdown_reader/ui/widgets/toc_sidebar.dart';
 import 'package:hob_markdown_reader/ui/widgets/empty_state_view.dart';
 import 'package:hob_markdown_reader/ui/widgets/help_panel.dart';
 import 'package:hob_markdown_reader/ui/widgets/markdown_view.dart';
 import 'package:hob_markdown_reader/ui/widgets/raw_markdown_view.dart';
+import 'package:hob_markdown_reader/ui/widgets/search_bar_overlay.dart';
 import 'package:hob_markdown_reader/ui/widgets/split_view.dart';
 import 'package:hob_markdown_reader/ui/widgets/unsaved_changes_dialog.dart';
 
@@ -183,6 +185,42 @@ Setext Level 2
       expect(controller.isSearching, false);
     });
 
+    test('search steps through matches and wraps round', () {
+      controller.updateContent('Cat cat\nnothing\nCAT and dog. cat?');
+      controller.toggleSearching();
+      controller.setSearchQuery('cat');
+      expect(controller.searchMatches, [0, 4, 16, 29]);
+      expect(controller.currentSearchMatch, 0);
+
+      controller.nextSearchMatch();
+      controller.nextSearchMatch();
+      expect(controller.currentSearchMatch, 2);
+      controller.nextSearchMatch();
+      controller.nextSearchMatch();
+      expect(controller.currentSearchMatch, 0, reason: 'wraps to the first');
+      controller.previousSearchMatch();
+      expect(controller.currentSearchMatch, 3, reason: 'wraps to the last');
+
+      // An edit that removes matches keeps the current one in range.
+      controller.updateContent('one cat');
+      expect(controller.searchMatches, [4]);
+      expect(controller.currentSearchMatch, 0);
+
+      // A new query starts from its first match.
+      controller.updateContent('a b a b');
+      controller.setSearchQuery('b');
+      controller.nextSearchMatch();
+      expect(controller.currentSearchMatch, 1);
+      controller.setSearchQuery('a');
+      expect(controller.currentSearchMatch, 0);
+
+      controller.setSearchQuery('zebra');
+      expect(controller.searchMatches, isEmpty);
+      expect(controller.currentSearchMatch, -1);
+      controller.nextSearchMatch(); // nothing to step to
+      expect(controller.currentSearchMatch, -1);
+    });
+
     test('showHelpWindow, hideHelpWindow, and toggleHelpWindow manage help window state', () {
       expect(controller.isHelpWindowOpen, false);
       controller.showHelpWindow();
@@ -256,8 +294,19 @@ Setext Level 2
       );
       await tester.pumpAndSettle();
 
+      // Its own document, so the test doesn't depend on whether an earlier
+      // test happened to load the Welcome Guide asset.
+      final paragraph = List.filled(120, 'word').join(' ');
+      controller.updateContent(
+        [
+          for (final title in ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'])
+            '## $title\n\n$paragraph\n\n$paragraph\n',
+        ].join('\n'),
+      );
+      await tester.pumpAndSettle();
+
       final headings = controller.currentDocument!.headings;
-      expect(headings.length, greaterThan(2));
+      expect(headings.length, 5);
       List<String> highlighted() => tester
           .widgetList<Text>(
             find.descendant(
@@ -434,6 +483,240 @@ Setext Level 2
           reason: '"$title" should be at the top of the view',
         );
       }
+    });
+
+    group('search', () {
+      // "needle" sits on lines far apart, between long wrapping paragraphs,
+      // so every match needs a scroll to be seen.
+      final longText = List.filled(90, 'word').join(' ');
+      final lines = <String>[
+        '# Start',
+        for (var i = 0; i < 4; i++) ...[
+          '',
+          for (var j = 0; j < 6; j++) ...[longText, ''],
+          'N$i has a needle in it.',
+        ],
+        '',
+        longText,
+      ];
+      final content = lines.join('\n');
+
+      Future<ReaderController> openWithSearch(
+        WidgetTester tester,
+        ViewMode mode,
+      ) async {
+        tester.view.physicalSize = const Size(1400, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final controller = ReaderController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme(),
+            home: ReaderScreen(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+        controller.updateContent(content);
+        controller.setViewMode(mode);
+        controller.toggleSearching();
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(SearchBarOverlay),
+            matching: find.byType(TextField),
+          ),
+          'needle',
+        );
+        await tester.pumpAndSettle();
+        return controller;
+      }
+
+      Future<void> next(WidgetTester tester) async {
+        await tester.tap(find.byTooltip('Next match (⌘G)'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> previous(WidgetTester tester) async {
+        await tester.tap(find.byTooltip('Previous match (⇧⌘G)'));
+        await tester.pumpAndSettle();
+      }
+
+      bool inView(WidgetTester tester, Finder view, double y) {
+        final rect = tester.getRect(view);
+        return y >= rect.top && y <= rect.bottom - 20;
+      }
+
+      double sourceLineY(WidgetTester tester, int match) {
+        final offset = content.indexOf('N$match has');
+        final editable = tester
+            .state<EditableTextState>(
+              find.descendant(
+                of: find.byType(RawMarkdownView),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .renderEditable;
+        final rect = editable.getLocalRectForCaret(
+          TextPosition(offset: offset),
+        );
+        return editable.localToGlobal(rect.topLeft).dy;
+      }
+
+      double renderedY(WidgetTester tester, int match) => tester
+          .getTopLeft(
+            find
+                .descendant(
+                  of: find.byType(MarkdownView),
+                  matching: find.textContaining(
+                    'N$match has',
+                    findRichText: true,
+                  ),
+                )
+                .first,
+          )
+          .dy;
+
+      testWidgets('source view scrolls to each match', (tester) async {
+        await openWithSearch(tester, ViewMode.source);
+        final view = find.byType(RawMarkdownView);
+        expect(find.text('1 of 4'), findsOneWidget);
+        expect(inView(tester, view, sourceLineY(tester, 0)), isTrue);
+        await next(tester);
+        await next(tester);
+        expect(find.text('3 of 4'), findsOneWidget);
+        expect(inView(tester, view, sourceLineY(tester, 2)), isTrue);
+        await previous(tester);
+        expect(inView(tester, view, sourceLineY(tester, 1)), isTrue);
+      });
+
+      testWidgets('rendered view scrolls to each match', (tester) async {
+        await openWithSearch(tester, ViewMode.rendered);
+        final view = find.byType(MarkdownView);
+        expect(inView(tester, view, renderedY(tester, 0)), isTrue);
+        await next(tester);
+        await next(tester);
+        await next(tester);
+        expect(find.text('4 of 4'), findsOneWidget);
+        expect(inView(tester, view, renderedY(tester, 3)), isTrue);
+        await next(tester); // wraps round to the first
+        expect(find.text('1 of 4'), findsOneWidget);
+        expect(inView(tester, view, renderedY(tester, 0)), isTrue);
+      });
+
+      testWidgets('split view shows the match in both panes', (tester) async {
+        await openWithSearch(tester, ViewMode.split);
+        await next(tester);
+        await next(tester);
+        expect(
+          inView(tester, find.byType(RawMarkdownView), sourceLineY(tester, 2)),
+          isTrue,
+        );
+        expect(
+          inView(tester, find.byType(MarkdownView), renderedY(tester, 2)),
+          isTrue,
+        );
+      });
+
+      testWidgets('the source view highlights matches, the current one more', (
+        tester,
+      ) async {
+        await openWithSearch(tester, ViewMode.source);
+        await next(tester);
+        final field = find.descendant(
+          of: find.byType(RawMarkdownView),
+          matching: find.byType(EditableText),
+        );
+        Color? backgroundOf(String needleLine) {
+          final span = tester
+              .widget<EditableText>(field)
+              .controller
+              .buildTextSpan(
+                context: tester.element(field),
+                withComposing: false,
+              );
+          final start = content.indexOf('needle', content.indexOf(needleLine));
+          var at = 0;
+          Color? found;
+          span.visitChildren((child) {
+            final text = (child as TextSpan).text ?? '';
+            if (start >= at && start < at + text.length) {
+              found = child.style?.backgroundColor;
+              return false;
+            }
+            at += text.length;
+            return true;
+          });
+          return found;
+        }
+
+        expect(
+          backgroundOf('N1 has'),
+          searchMatchColor(Brightness.light, current: true),
+        );
+        expect(
+          backgroundOf('N0 has'),
+          searchMatchColor(Brightness.light, current: false),
+        );
+
+        await tester.tap(find.byTooltip('Close (Esc)'));
+        await tester.pumpAndSettle();
+        expect(backgroundOf('N1 has'), isNull);
+      });
+
+      testWidgets(
+        'the rendered view highlights matches, the current one more',
+        (tester) async {
+          await openWithSearch(tester, ViewMode.rendered);
+          await next(tester);
+          RenderObject highlighter(String text) => tester.renderObject(
+            find
+                .ancestor(
+                  of: find
+                      .descendant(
+                        of: find.byType(MarkdownView),
+                        matching: find.textContaining(text, findRichText: true),
+                      )
+                      .first,
+                  matching: find.byWidgetPredicate(
+                    (w) => w.runtimeType.toString() == '_MatchHighlights',
+                  ),
+                )
+                .first,
+          );
+          final strong = searchMatchColor(Brightness.light, current: true);
+          final normal = searchMatchColor(Brightness.light, current: false);
+          expect(highlighter('N1 has'), paints..rect(color: strong));
+          expect(highlighter('N1 has'), isNot(paints..rect(color: normal)));
+
+          await previous(tester);
+          expect(highlighter('N0 has'), paints..rect(color: strong));
+          // N1 is no longer current, and may have scrolled out of the list.
+          final n1 = find.descendant(
+            of: find.byType(MarkdownView),
+            matching: find.textContaining('N1 has', findRichText: true),
+          );
+          if (n1.evaluate().isNotEmpty) {
+            expect(highlighter('N1 has'), isNot(paints..rect(color: strong)));
+          }
+        },
+      );
+
+      testWidgets('Cmd+G and Shift+Cmd+G step through matches', (tester) async {
+        final controller = await openWithSearch(tester, ViewMode.source);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(controller.currentSearchMatch, 1);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(controller.currentSearchMatch, 0);
+      });
     });
 
     group('split view', () {

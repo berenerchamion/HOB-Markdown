@@ -1,15 +1,27 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 class SearchBarOverlay extends StatefulWidget {
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onClose;
   final int matchCount;
 
+  /// The match the document is scrolled to, counting from zero, or -1.
+  final int currentMatch;
+
+  /// Go to the next or previous match. Return and Shift+Return in the
+  /// field do the same.
+  final VoidCallback? onNext;
+  final VoidCallback? onPrevious;
+
   const SearchBarOverlay({
     super.key,
     required this.onSearchChanged,
     required this.onClose,
     this.matchCount = 0,
+    this.currentMatch = -1,
+    this.onNext,
+    this.onPrevious,
   });
 
   @override
@@ -49,7 +61,7 @@ class _SearchBarOverlayState extends State<SearchBarOverlay> {
     final colorScheme = theme.colorScheme;
 
     return Container(
-      width: 320,
+      width: 360,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: colorScheme.surfaceContainerHigh,
@@ -68,23 +80,22 @@ class _SearchBarOverlayState extends State<SearchBarOverlay> {
           Icon(Icons.search_rounded, size: 20, color: colorScheme.primary),
           const SizedBox(width: 8),
           Expanded(
-            child: TextField(
-              controller: _textController,
-              focusNode: _focusNode,
-              onChanged: widget.onSearchChanged,
-              style: theme.textTheme.bodyMedium,
-              decoration: InputDecoration(
-                hintText: 'Search in document...',
-                hintStyle: theme.textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-                ),
-                isDense: true,
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 6),
-              ),
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.enter): () =>
+                    widget.onNext?.call(),
+                const SingleActivator(
+                  LogicalKeyboardKey.enter,
+                  shift: true,
+                ): () =>
+                    widget.onPrevious?.call(),
+                const SingleActivator(LogicalKeyboardKey.escape):
+                    widget.onClose,
+              },
+              child: _field(theme, colorScheme),
             ),
           ),
-          if (_textController.text.isNotEmpty) ...[
+          if (_textController.text.isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
@@ -92,7 +103,9 @@ class _SearchBarOverlayState extends State<SearchBarOverlay> {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                '${widget.matchCount} found',
+                widget.matchCount == 0
+                    ? 'No matches'
+                    : '${widget.currentMatch + 1} of ${widget.matchCount}',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: colorScheme.onPrimaryContainer,
                   fontWeight: FontWeight.w600,
@@ -100,16 +113,18 @@ class _SearchBarOverlayState extends State<SearchBarOverlay> {
                 ),
               ),
             ),
-            IconButton(
-              icon: const Icon(Icons.clear_rounded, size: 16),
-              tooltip: 'Clear search',
-              onPressed: () {
-                _textController.clear();
-                widget.onSearchChanged('');
-              },
-              visualDensity: VisualDensity.compact,
-            ),
-          ],
+          IconButton(
+            icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 18),
+            tooltip: 'Previous match (⇧⌘G)',
+            onPressed: widget.matchCount == 0 ? null : widget.onPrevious,
+            visualDensity: VisualDensity.compact,
+          ),
+          IconButton(
+            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+            tooltip: 'Next match (⌘G)',
+            onPressed: widget.matchCount == 0 ? null : widget.onNext,
+            visualDensity: VisualDensity.compact,
+          ),
           IconButton(
             icon: const Icon(Icons.close_rounded, size: 18),
             tooltip: 'Close (Esc)',
@@ -120,4 +135,20 @@ class _SearchBarOverlayState extends State<SearchBarOverlay> {
       ),
     );
   }
+
+  Widget _field(ThemeData theme, ColorScheme colorScheme) => TextField(
+    controller: _textController,
+    focusNode: _focusNode,
+    onChanged: widget.onSearchChanged,
+    style: theme.textTheme.bodyMedium,
+    decoration: InputDecoration(
+      hintText: 'Search in document...',
+      hintStyle: theme.textTheme.bodySmall?.copyWith(
+        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+      ),
+      isDense: true,
+      border: InputBorder.none,
+      contentPadding: const EdgeInsets.symmetric(vertical: 6),
+    ),
+  );
 }

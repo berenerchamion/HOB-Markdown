@@ -19,6 +19,13 @@ class MarkdownView extends StatelessWidget {
   /// exactly. Null leaves the headings unmarked.
   final HeadingAnchors? headingAnchors;
 
+  /// Text to highlight wherever it shows, ignoring case; empty for none.
+  /// Needs [headingAnchors].
+  final String searchQuery;
+
+  /// The current search match as (list item, which match within it).
+  final (int, int)? currentSearchMatch;
+
   const MarkdownView({
     super.key,
     required this.document,
@@ -26,6 +33,8 @@ class MarkdownView extends StatelessWidget {
     required this.scrollController,
     this.onNavigateToHeading,
     this.headingAnchors,
+    this.searchQuery = '',
+    this.currentSearchMatch,
   });
 
   Future<void> _handleLinkTap(String? url) async {
@@ -97,6 +106,8 @@ class MarkdownView extends StatelessWidget {
                   onTapLink: (text, href, title) => _handleLinkTap(href),
                   builders: builders,
                   padding: padding,
+                  searchQuery: searchQuery,
+                  currentMatch: currentSearchMatch,
                 ),
         ),
       ),
