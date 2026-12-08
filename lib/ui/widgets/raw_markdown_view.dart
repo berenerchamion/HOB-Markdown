@@ -21,6 +21,9 @@ class RawMarkdownView extends StatefulWidget {
   /// Readability findings to highlight, or null when review is off.
   final ReadabilityReport? review;
 
+  /// Lets the outline find where lines are laid out. Optional.
+  final SourceLineOffsets? lineOffsets;
+
   const RawMarkdownView({
     super.key,
     required this.document,
@@ -28,10 +31,37 @@ class RawMarkdownView extends StatefulWidget {
     this.scrollController,
     this.onChanged,
     this.review,
+    this.lineOffsets,
   });
 
   @override
   State<RawMarkdownView> createState() => _RawMarkdownViewState();
+}
+
+/// Where lines sit in a [RawMarkdownView], so the outline can scroll to a
+/// heading's real position. Lines wrap, so their positions come from the
+/// editor's actual layout rather than from counting lines.
+class SourceLineOffsets {
+  _RawMarkdownViewState? _view;
+
+  /// The scroll offset that puts the start of [line] (counting from one) at
+  /// the top of the view, or null if the editor isn't laid out.
+  double? offsetOf(int line) => _view?._offsetOfLine(line);
+
+  /// The line (counting from one) at [scrollOffset] in the view's scroll
+  /// coordinates, or null if the editor isn't laid out.
+  int? lineAt(double scrollOffset) => _view?._lineAt(scrollOffset);
+
+  /// The line position at [scrollOffset]: a line number counting from one,
+  /// plus how far down that line the offset is (3.5 is halfway down line 3).
+  /// Null if the editor isn't laid out.
+  double? linePositionAt(double scrollOffset) =>
+      _view?._linePositionAt(scrollOffset);
+
+  /// The scroll offset of line position [position], the inverse of
+  /// [linePositionAt]. Null if the editor isn't laid out.
+  double? offsetOfLinePosition(double position) =>
+      _view?._offsetOfLinePosition(position);
 }
 
 class _RawMarkdownViewState extends State<RawMarkdownView> {
@@ -86,11 +116,18 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
     _lineStarts = _computeLineStarts(widget.document.content);
     _lastText = widget.document.content;
     _textController.addListener(_handleTextChange);
+    widget.lineOffsets?._view = this;
   }
 
   @override
   void didUpdateWidget(RawMarkdownView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.lineOffsets != widget.lineOffsets) {
+      if (identical(oldWidget.lineOffsets?._view, this)) {
+        oldWidget.lineOffsets?._view = null;
+      }
+      widget.lineOffsets?._view = this;
+    }
     // No notify needed: this widget is rebuilding anyway, which rebuilds the
     // TextField and asks the controller for fresh spans.
     _textController.review = widget.review;
@@ -190,6 +227,99 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
     return found;
   }
 
+  double? _offsetOfLine(int line) {
+    final editable = _currentEditable();
+    if (editable == null || !editable.hasSize || _lineStarts.isEmpty) {
+      return null;
+    }
+    final viewport = RenderAbstractViewport.maybeOf(editable);
+    if (viewport == null) return null;
+    final index = (line - 1).clamp(0, _lineStarts.length - 1);
+    final rect = editable.getLocalRectForCaret(
+      TextPosition(offset: _lineStarts[index]),
+    );
+    return viewport.getOffsetToReveal(editable, 0, rect: rect).offset;
+  }
+
+  int? _lineAt(double scrollOffset) {
+    final editable = _currentEditable();
+    if (editable == null || !editable.hasSize || _lineStarts.isEmpty) {
+      return null;
+    }
+    final viewport = RenderAbstractViewport.maybeOf(editable);
+    if (viewport == null) return null;
+    // Where the editor's top edge is in scroll coordinates.
+    final top = viewport.getOffsetToReveal(editable, 0).offset;
+    final local = Offset(
+      1,
+      (scrollOffset - top).clamp(0, editable.size.height),
+    );
+    final offset = editable
+        .getPositionForPoint(editable.localToGlobal(local))
+        .offset;
+    // The last line that starts at or before that character.
+    var lo = 0;
+    var hi = _lineStarts.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (_lineStarts[mid] <= offset) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo + 1;
+  }
+
+  /// The laid-out editor and where its top edge is in scroll coordinates.
+  (RenderEditable, double)? _editableInScroll() {
+    final editable = _currentEditable();
+    if (editable == null || !editable.hasSize || _lineStarts.isEmpty) {
+      return null;
+    }
+    final viewport = RenderAbstractViewport.maybeOf(editable);
+    if (viewport == null) return null;
+    return (editable, viewport.getOffsetToReveal(editable, 0).offset);
+  }
+
+  /// The top of the line at zero-based [index] in the editor's own
+  /// coordinates; one past the last line gives the bottom of the text.
+  double _lineTop(RenderEditable editable, int index) {
+    if (index >= _lineStarts.length) {
+      return editable
+          .getLocalRectForCaret(
+            TextPosition(offset: _textController.text.length),
+          )
+          .bottom;
+    }
+    return editable
+        .getLocalRectForCaret(TextPosition(offset: _lineStarts[index]))
+        .top;
+  }
+
+  double? _linePositionAt(double scrollOffset) {
+    final line = _lineAt(scrollOffset);
+    final laidOut = _editableInScroll();
+    if (line == null || laidOut == null) return null;
+    final (editable, top) = laidOut;
+    final lineTop = _lineTop(editable, line - 1);
+    final lineBottom = _lineTop(editable, line);
+    final height = lineBottom - lineTop;
+    if (height <= 0) return line.toDouble();
+    return line + ((scrollOffset - top - lineTop) / height).clamp(0.0, 1.0);
+  }
+
+  double? _offsetOfLinePosition(double position) {
+    final laidOut = _editableInScroll();
+    if (laidOut == null) return null;
+    final (editable, top) = laidOut;
+    final line = position.floor().clamp(1, _lineStarts.length);
+    final fraction = (position - line).clamp(0.0, 1.0);
+    final lineTop = _lineTop(editable, line - 1);
+    final lineBottom = _lineTop(editable, line);
+    return top + lineTop + fraction * (lineBottom - lineTop);
+  }
+
   RenderEditable? _currentEditable() {
     final cached = _editable;
     if (cached != null && cached.attached) return cached;
@@ -239,6 +369,9 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
 
   @override
   void dispose() {
+    if (identical(widget.lineOffsets?._view, this)) {
+      widget.lineOffsets?._view = null;
+    }
     _debounceTimer?.cancel();
     _reviewResumeTimer?.cancel();
     _textController.removeListener(_handleTextChange);

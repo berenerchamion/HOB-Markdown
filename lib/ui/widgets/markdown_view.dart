@@ -7,6 +7,7 @@ import '../../models/toc_item.dart';
 import '../../services/markdown_alerts.dart';
 import '../../theme/app_theme.dart';
 import 'code_block_builder.dart';
+import 'heading_anchors.dart';
 
 class MarkdownView extends StatelessWidget {
   final DocumentModel document;
@@ -14,12 +15,17 @@ class MarkdownView extends StatelessWidget {
   final ScrollController scrollController;
   final ValueChanged<TocItem>? onNavigateToHeading;
 
+  /// Collects where headings are laid out, so the outline can scroll to them
+  /// exactly. Null leaves the headings unmarked.
+  final HeadingAnchors? headingAnchors;
+
   const MarkdownView({
     super.key,
     required this.document,
     required this.scaleFactor,
     required this.scrollController,
     this.onNavigateToHeading,
+    this.headingAnchors,
   });
 
   Future<void> _handleLinkTap(String? url) async {
@@ -59,26 +65,39 @@ class MarkdownView extends StatelessWidget {
       scaleFactor: scaleFactor,
     );
 
+    final builders = {
+      'code': CodeBlockBuilder(context: context, scaleFactor: scaleFactor),
+    };
+    const padding = EdgeInsets.symmetric(horizontal: 32, vertical: 28);
+    final anchors = headingAnchors;
+
     return SelectionArea(
       child: Center(
         child: Container(
           constraints: const BoxConstraints(maxWidth: 880),
-          child: Markdown(
-            controller: scrollController,
-            data: document.content,
-            selectable:
-                false, // Selection is handled cleanly by outer SelectionArea
-            styleSheet: styleSheet,
-            blockSyntaxes: extraBlockSyntaxes,
-            onTapLink: (text, href, title) => _handleLinkTap(href),
-            builders: {
-              'code': CodeBlockBuilder(
-                context: context,
-                scaleFactor: scaleFactor,
-              ),
-            },
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
-          ),
+          // Selection is handled by the outer SelectionArea, so the markdown
+          // itself isn't selectable.
+          child: anchors == null
+              ? Markdown(
+                  controller: scrollController,
+                  data: document.content,
+                  selectable: false,
+                  styleSheet: styleSheet,
+                  blockSyntaxes: extraBlockSyntaxes,
+                  onTapLink: (text, href, title) => _handleLinkTap(href),
+                  builders: builders,
+                  padding: padding,
+                )
+              : AnchoredMarkdown(
+                  anchors: anchors,
+                  controller: scrollController,
+                  data: document.content,
+                  selectable: false,
+                  styleSheet: styleSheet,
+                  onTapLink: (text, href, title) => _handleLinkTap(href),
+                  builders: builders,
+                  padding: padding,
+                ),
         ),
       ),
     );

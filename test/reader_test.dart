@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hob_markdown_reader/services/file_open_service.dart';
@@ -287,6 +289,342 @@ Setext Level 2
       );
       await tester.pumpAndSettle();
       expect(highlighted(), [target.title]);
+    });
+
+    testWidgets('the outline scrolls the rendered view to the heading itself', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final controller = ReaderController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(),
+          home: ReaderScreen(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // One source line of text that wraps to many lines on screen, so a
+      // heading's line number badly underestimates where it is rendered. A
+      // heading inside a block quote has its own line numbering in the
+      // parser and must not be confused with the top-level heading on line 1.
+      final longParagraph = List.filled(400, 'word').join(' ');
+      controller.updateContent(
+        [
+          '# Intro',
+          '',
+          '> # Intro',
+          '',
+          longParagraph,
+          '',
+          '## Middle',
+          '',
+          longParagraph,
+          '',
+          'Setext target',
+          '-------------',
+          '',
+          'Short text.',
+          '',
+          '## Last',
+          '',
+          longParagraph,
+          longParagraph,
+        ].join('\n'),
+      );
+      await tester.pumpAndSettle();
+
+      final view = find.byType(MarkdownView);
+      Future<void> pick(String title) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(TocSidebar),
+            matching: find.text(title),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      double headingTop(String title) =>
+          tester
+              .getTopLeft(
+                find
+                    .descendant(
+                      of: view,
+                      matching: find.text(title, findRichText: true),
+                    )
+                    .first, // the top-level heading, not the quoted copy
+              )
+              .dy -
+          tester.getTopLeft(view).dy;
+
+      for (final title in ['Setext target', 'Middle', 'Last', 'Intro']) {
+        await pick(title);
+        expect(
+          headingTop(title),
+          inInclusiveRange(0, 60),
+          reason: '"$title" should be at the top of the view',
+        );
+      }
+    });
+
+    testWidgets('the outline scrolls the source view to the heading itself', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final controller = ReaderController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(),
+          home: ReaderScreen(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Long lines wrap in the editor, and a scroll position's share of the
+      // document lags a line's share by up to a screen, so neither counting
+      // lines nor that share puts a heading at the top.
+      final longLine = List.filled(80, 'word').join(' ');
+      final lines = <String>[
+        '# First',
+        for (var i = 0; i < 40; i++) i.isEven ? longLine : 'short',
+        '## Second',
+        for (var i = 0; i < 40; i++) 'line $i',
+        '## Third',
+        for (var i = 0; i < 40; i++) 'line $i',
+        '## Fourth',
+        for (var i = 0; i < 30; i++) 'line $i',
+      ];
+      controller.updateContent(lines.join('\n'));
+      controller.setViewMode(ViewMode.source);
+      await tester.pumpAndSettle();
+
+      final view = find.byType(RawMarkdownView);
+      final editable = tester
+          .state<EditableTextState>(find.byType(EditableText))
+          .renderEditable;
+      double lineTop(String heading) {
+        final offset = controller.currentDocument!.content.indexOf(heading);
+        final rect = editable.getLocalRectForCaret(
+          TextPosition(offset: offset),
+        );
+        return editable.localToGlobal(rect.topLeft).dy -
+            tester.getTopLeft(view).dy;
+      }
+
+      for (final title in ['Third', 'Second', 'Fourth', 'First']) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(TocSidebar),
+            matching: find.text(title),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          lineTop('#' * (title == 'First' ? 1 : 2) + ' $title'),
+          inInclusiveRange(0, 60),
+          reason: '"$title" should be at the top of the view',
+        );
+      }
+    });
+
+    group('split view', () {
+      // Blocks of very different heights in the two panes: headings render
+      // larger, long paragraphs wrap differently, and code is set smaller.
+      // Each block carries a token so it can be found in both panes.
+      final longText = List.filled(70, 'word').join(' ');
+      final blocks = <List<String>>[
+        for (var i = 0; i < 60; i++)
+          if (i % 10 == 0)
+            ['## B${i.toString().padLeft(3, '0')} Section']
+          else if (i == 25)
+            [
+              '```',
+              'B025 code line',
+              for (var j = 0; j < 8; j++) 'x = $j',
+              '```',
+            ]
+          else if (i % 3 == 0)
+            ['B${i.toString().padLeft(3, '0')} $longText']
+          else
+            ['B${i.toString().padLeft(3, '0')} short text.'],
+      ];
+      String token(int block) => 'B${block.toString().padLeft(3, '0')}';
+      final content = blocks.map((b) => b.join('\n')).join('\n\n');
+
+      // Zero-based first line of each block.
+      final starts = <int>[];
+      var lineIndex = 0;
+      for (final block in blocks) {
+        starts.add(lineIndex);
+        lineIndex += block.length + 1;
+      }
+
+      Future<ReaderController> openSplit(WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1400, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final controller = ReaderController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme(),
+            home: ReaderScreen(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+        controller.updateContent(content);
+        controller.setViewMode(ViewMode.split);
+        await tester.pumpAndSettle();
+        return controller;
+      }
+
+      final source = find.byType(RawMarkdownView);
+      final rendered = find.byType(MarkdownView);
+
+      RenderEditable editable(WidgetTester tester) => tester
+          .state<EditableTextState>(
+            find.descendant(of: source, matching: find.byType(EditableText)),
+          )
+          .renderEditable;
+
+      double sourceLineTop(WidgetTester tester, int line) {
+        final offset = content
+            .split('\n')
+            .take(line)
+            .fold<int>(0, (sum, text) => sum + text.length + 1);
+        final box = editable(tester);
+        final rect = box.getLocalRectForCaret(TextPosition(offset: offset));
+        return box.localToGlobal(rect.topLeft).dy;
+      }
+
+      Rect renderedBlock(WidgetTester tester, int block) => tester.getRect(
+        find
+            .descendant(
+              of: rendered,
+              matching: find.textContaining(token(block), findRichText: true),
+            )
+            .first,
+      );
+
+      // The point both panes line up on: a little below the top, where the
+      // outline puts headings.
+      const margin = 16.0;
+
+      /// The block (or the gap after it) at the top of the source pane must
+      /// be the one at the top of the rendered pane.
+      void expectPanesAligned(WidgetTester tester) {
+        final sourceY = tester.getTopLeft(source).dy + margin;
+        final renderedY = tester.getTopLeft(rendered).dy + margin;
+        final lines = content.split('\n');
+        var line = 0;
+        while (line + 1 < lines.length &&
+            sourceLineTop(tester, line + 1) <= sourceY) {
+          line++;
+        }
+        var block = 0;
+        while (block + 1 < starts.length && starts[block + 1] <= line) {
+          block++;
+        }
+        final inGap = line >= starts[block] + blocks[block].length;
+        final rect = renderedBlock(tester, block);
+        if (inGap) {
+          final next = renderedBlock(tester, block + 1);
+          expect(
+            renderedY,
+            inInclusiveRange(rect.bottom - 2, next.top + 2),
+            reason: 'the gap after ${token(block)} should be at the top',
+          );
+        } else {
+          expect(
+            renderedY,
+            inInclusiveRange(rect.top - 2, rect.bottom + 2),
+            reason: '${token(block)} should be at the top of both panes',
+          );
+        }
+      }
+
+      Future<void> wheel(WidgetTester tester, Finder pane, double dy) async {
+        final pointer = TestPointer(1, PointerDeviceKind.mouse);
+        final at = tester.getCenter(pane);
+        await tester.sendEventToBinding(pointer.hover(at));
+        await tester.sendEventToBinding(pointer.scroll(Offset(0, dy)));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('the outline scrolls both panes to the heading', (
+        WidgetTester tester,
+      ) async {
+        await openSplit(tester);
+        for (final block in [40, 10, 50, 0]) {
+          await tester.tap(
+            find.descendant(
+              of: find.byType(TocSidebar),
+              matching: find.text('${token(block)} Section'),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            sourceLineTop(tester, starts[block]) - tester.getTopLeft(source).dy,
+            inInclusiveRange(0, 60),
+            reason: '${token(block)} should be at the top of the source pane',
+          );
+          expect(
+            renderedBlock(tester, block).top - tester.getTopLeft(rendered).dy,
+            inInclusiveRange(0, 60),
+            reason: '${token(block)} should be at the top of the rendered pane',
+          );
+        }
+      });
+
+      testWidgets('the rendered pane follows the source pane', (
+        WidgetTester tester,
+      ) async {
+        await openSplit(tester);
+        for (final dy in [900.0, 1300.0, 700.0, -1100.0, 2100.0]) {
+          await wheel(tester, source, dy);
+          expectPanesAligned(tester);
+        }
+      });
+
+      testWidgets('the source pane follows the rendered pane', (
+        WidgetTester tester,
+      ) async {
+        await openSplit(tester);
+        for (final dy in [900.0, 1700.0, 500.0, -1200.0, 2600.0]) {
+          await wheel(tester, rendered, dy);
+          expectPanesAligned(tester);
+        }
+      });
+
+      testWidgets('both panes reach the top and the end together', (
+        WidgetTester tester,
+      ) async {
+        await openSplit(tester);
+        ScrollPosition positionIn(Finder pane) => tester
+            .state<ScrollableState>(
+              find
+                  .descendant(of: pane, matching: find.byType(Scrollable))
+                  .first,
+            )
+            .position;
+
+        await wheel(tester, rendered, 100000);
+        expect(positionIn(rendered).extentAfter, 0);
+        expect(positionIn(source).extentAfter, lessThan(1));
+
+        await wheel(tester, source, -100000);
+        expect(positionIn(source).pixels, 0);
+        expect(positionIn(rendered).pixels, 0);
+      });
     });
 
     testWidgets('switches to Split and Source views', (
