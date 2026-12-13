@@ -99,6 +99,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrameAutosaveName("HOBMainWindow")
 
     FileOpenBridge.shared.install(on: flutterViewController.engine.binaryMessenger)
+    EditMenuCleaner.shared.install()
     WindowBridge.shared.install(on: flutterViewController.engine.binaryMessenger, window: self)
     RegisterGeneratedPlugins(registry: flutterViewController)
 

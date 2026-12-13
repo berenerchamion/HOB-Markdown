@@ -12,6 +12,28 @@ class AppMenuBar extends StatelessWidget {
 
   const AppMenuBar({super.key, required this.controller, required this.child});
 
+  /// Sends a standard editing command to whatever has keyboard focus: the
+  /// source editor, the search field, or the rendered view's selection.
+  /// Each handles the same intents its own keyboard shortcuts use, so the
+  /// menu item and the key always do the same thing, and nothing happens
+  /// where the command doesn't apply.
+  static void invokeOnFocus(Intent intent) {
+    final context = primaryFocus?.context;
+    if (context == null) return;
+    Actions.maybeInvoke(context, intent);
+  }
+
+  static PlatformMenuItem _editItem(
+    String label,
+    LogicalKeyboardKey key,
+    Intent intent, {
+    bool shift = false,
+  }) => PlatformMenuItem(
+    label: label,
+    shortcut: SingleActivator(key, meta: true, shift: shift),
+    onSelected: () => invokeOnFocus(intent),
+  );
+
   @override
   Widget build(BuildContext context) {
     return PlatformMenuBar(
@@ -156,10 +178,51 @@ class AppMenuBar extends StatelessWidget {
           ],
         ),
 
-        // Edit Menu
+        // Edit Menu: the standard macOS items and shortcuts.
         PlatformMenu(
           label: 'Edit',
           menus: <PlatformMenuItem>[
+            PlatformMenuItemGroup(
+              members: [
+                _editItem(
+                  'Undo',
+                  LogicalKeyboardKey.keyZ,
+                  const UndoTextIntent(SelectionChangedCause.keyboard),
+                ),
+                _editItem(
+                  'Redo',
+                  LogicalKeyboardKey.keyZ,
+                  const RedoTextIntent(SelectionChangedCause.keyboard),
+                  shift: true,
+                ),
+              ],
+            ),
+            PlatformMenuItemGroup(
+              members: [
+                _editItem(
+                  'Cut',
+                  LogicalKeyboardKey.keyX,
+                  const CopySelectionTextIntent.cut(
+                    SelectionChangedCause.keyboard,
+                  ),
+                ),
+                _editItem(
+                  'Copy',
+                  LogicalKeyboardKey.keyC,
+                  CopySelectionTextIntent.copy,
+                ),
+                _editItem(
+                  'Paste',
+                  LogicalKeyboardKey.keyV,
+                  const PasteTextIntent(SelectionChangedCause.keyboard),
+                ),
+                _editItem(
+                  'Select All',
+                  LogicalKeyboardKey.keyA,
+                  const SelectAllTextIntent(SelectionChangedCause.keyboard),
+                ),
+              ],
+            ),
             PlatformMenuItem(
               label: 'Find in Document…',
               shortcut: const SingleActivator(

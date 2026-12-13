@@ -56,6 +56,8 @@ To build a clean non-debug release that can be dropped in your applications fold
 
 `flutter build macos --release`
 
+To install it, run `tool/install_macos.sh` (or `tool/install_macos.sh --build` to build and install in one step). It quits the app if it's running, copies the build into Applications, and removes the copy left in the build folder. Dragging the app into Applications works too, but Finder moves the old copy to the Trash and macOS keeps track of every copy, which can make it open the wrong one or forget that HOB Markdown is your default app for Markdown files.
+
 The release will be quite a bit smaller than a debug release - should be around 35MB in size, because it only includes Apple Silicon code (a universal build with Intel code is about 66MB). It is configured to be a an option on the macOS menus to auto-open Markdown files. You can set it as the default if you like. 
 
 For help getting started with Flutter development, view the

@@ -244,24 +244,9 @@ void main() {
       expect(lastChangedText, '# New Text');
     });
 
-    testWidgets('Copy All copies text to clipboard and toggles button label', (
+    testWidgets('has no floating Copy All button over the text', (
       WidgetTester tester,
     ) async {
-      String? copiedClipboardText;
-
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (MethodCall methodCall) async {
-          if (methodCall.method == 'Clipboard.setData') {
-            final Map<dynamic, dynamic> args =
-                methodCall.arguments as Map<dynamic, dynamic>;
-            copiedClipboardText = args['text'] as String?;
-            return null;
-          }
-          return null;
-        },
-      );
-
       final doc = DocumentModel(
         path: '/test/copy.md',
         fileName: 'copy.md',
@@ -284,19 +269,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final copyAllButton = find.text('Copy All');
-      expect(copyAllButton, findsOneWidget);
-
-      await tester.tap(copyAllButton);
-      await tester.pumpAndSettle();
-
-      expect(find.text('Copied'), findsOneWidget);
-      expect(copiedClipboardText, '# Copy Me');
-
-      // Advance timer for 2 seconds
-      await tester.pump(const Duration(seconds: 2));
-      expect(find.text('Copied'), findsNothing);
-      expect(find.text('Copy All'), findsOneWidget);
+      // Copying goes through the Edit menu and the usual shortcuts.
+      expect(find.text('Copy All'), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
     });
 
     testWidgets(

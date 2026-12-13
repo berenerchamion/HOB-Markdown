@@ -94,7 +94,6 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
   RenderEditable? _editable;
 
   Timer? _debounceTimer;
-  bool _copied = false;
 
   /// How long typing has to stop before readability highlights come back.
   /// Long enough that they don't flash back between sentences while
@@ -210,18 +209,6 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
     _reviewResumeTimer = Timer(reviewResumeDelay, () {
       if (mounted) setState(() => _textController.reviewPaused = false);
     });
-  }
-
-  Future<void> _copyAll() async {
-    await Clipboard.setData(ClipboardData(text: _textController.text));
-    if (mounted) {
-      setState(() => _copied = true);
-      Future.delayed(const Duration(seconds: 2), () {
-        if (mounted) {
-          setState(() => _copied = false);
-        }
-      });
-    }
   }
 
   /// Walks the render tree below [root] and returns the first [RenderEditable],
@@ -445,120 +432,90 @@ class _RawMarkdownViewState extends State<RawMarkdownView> {
         gutterWidth + _gutterRightPadding + _dividerWidth + _gutterRightMargin;
     final dividerX = gutterWidth + _gutterRightPadding + _dividerWidth / 2;
 
-    return Stack(
-      children: [
-        // The LayoutBuilder makes this subtree rebuild when the window is
-        // resized (which changes where lines wrap); the post-frame tick then
-        // asks the gutter to repaint against the new layout.
-        LayoutBuilder(
-          builder: (context, constraints) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _repaintTick.value++;
-            });
-            return SingleChildScrollView(
-              controller: _effectiveScrollController,
-              padding: const EdgeInsets.fromLTRB(
-                _leftPad,
-                _topPad,
-                _rightPad,
-                40,
-              ),
-              child: Stack(
-                key: _stackKey,
-                children: [
-                  // Interactive Source Code Editor
-                  Padding(
-                    padding: EdgeInsets.only(left: textLeft),
-                    // Tab and Shift+Tab indent and outdent, as in code
-                    // editors, instead of moving focus (the app-wide
-                    // default). On a list line they nest and un-nest the
-                    // item instead. Other shortcuts and the mouse still
-                    // leave the editor.
-                    child: CallbackShortcuts(
-                      bindings: <ShortcutActivator, VoidCallback>{
-                        const SingleActivator(LogicalKeyboardKey.tab): () =>
-                            _applyEdit(
-                              (v) => indentListItem(v) ?? indentText(v),
-                            ),
-                        const SingleActivator(
-                          LogicalKeyboardKey.tab,
-                          shift: true,
-                        ): () => _applyEdit(
-                          (v) => outdentListItem(v) ?? outdentText(v),
-                        ),
-                      },
-                      child: TextField(
-                        key: _fieldKey,
-                        controller: _textController,
-                        // Return continues lists and keeps indentation.
-                        inputFormatters: [ListContinuationFormatter()],
-                        focusNode: _focusNode,
-                        maxLines: null,
-                        keyboardType: TextInputType.multiline,
-                        style: codeFont,
-                        strutStyle: strutStyle,
-                        cursorColor: colorScheme.primary,
-                        cursorWidth: 2,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          contentPadding: EdgeInsets.zero,
-                          border: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                        ),
-                      ),
+    // The LayoutBuilder makes this subtree rebuild when the window is
+    // resized (which changes where lines wrap); the post-frame tick then
+    // asks the gutter to repaint against the new layout.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _repaintTick.value++;
+        });
+        return SingleChildScrollView(
+          controller: _effectiveScrollController,
+          padding: const EdgeInsets.fromLTRB(_leftPad, _topPad, _rightPad, 40),
+          child: Stack(
+            key: _stackKey,
+            children: [
+              // Interactive Source Code Editor
+              Padding(
+                padding: EdgeInsets.only(left: textLeft),
+                // Tab and Shift+Tab indent and outdent, as in code
+                // editors, instead of moving focus (the app-wide
+                // default). On a list line they nest and un-nest the
+                // item instead. Other shortcuts and the mouse still
+                // leave the editor.
+                child: CallbackShortcuts(
+                  bindings: <ShortcutActivator, VoidCallback>{
+                    const SingleActivator(LogicalKeyboardKey.tab): () =>
+                        _applyEdit((v) => indentListItem(v) ?? indentText(v)),
+                    const SingleActivator(
+                      LogicalKeyboardKey.tab,
+                      shift: true,
+                    ): () =>
+                        _applyEdit((v) => outdentListItem(v) ?? outdentText(v)),
+                  },
+                  child: TextField(
+                    key: _fieldKey,
+                    controller: _textController,
+                    // Return continues lists and keeps indentation.
+                    inputFormatters: [ListContinuationFormatter()],
+                    focusNode: _focusNode,
+                    maxLines: null,
+                    keyboardType: TextInputType.multiline,
+                    style: codeFont,
+                    strutStyle: strutStyle,
+                    cursorColor: colorScheme.primary,
+                    cursorWidth: 2,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                      border: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      enabledBorder: InputBorder.none,
                     ),
                   ),
+                ),
+              ),
 
-                  // Line-number gutter, painted only for visible lines.
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: CustomPaint(
-                        key: const ValueKey('line-number-gutter'),
-                        painter: _GutterPainter(
-                          repaint: Listenable.merge([
-                            _effectiveScrollController,
-                            _textController,
-                            _repaintTick,
-                          ]),
-                          currentEditable: _currentEditable,
-                          lineStarts: () => _lineStarts,
-                          numberPainter: _numberPainter,
-                          scroll: _effectiveScrollController,
-                          stackKey: _stackKey,
-                          topPad: _topPad,
-                          lineHeight: lineHeight,
-                          gutterWidth: gutterWidth,
-                          dividerX: dividerX,
-                          dividerColor: colorScheme.outlineVariant,
-                        ),
-                      ),
+              // Line-number gutter, painted only for visible lines.
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    key: const ValueKey('line-number-gutter'),
+                    painter: _GutterPainter(
+                      repaint: Listenable.merge([
+                        _effectiveScrollController,
+                        _textController,
+                        _repaintTick,
+                      ]),
+                      currentEditable: _currentEditable,
+                      lineStarts: () => _lineStarts,
+                      numberPainter: _numberPainter,
+                      scroll: _effectiveScrollController,
+                      stackKey: _stackKey,
+                      topPad: _topPad,
+                      lineHeight: lineHeight,
+                      gutterWidth: gutterWidth,
+                      dividerX: dividerX,
+                      dividerColor: colorScheme.outlineVariant,
                     ),
                   ),
-                ],
+                ),
               ),
-            );
-          },
-        ),
-
-        // Floating Copy All Action
-        Positioned(
-          top: 14,
-          right: 20,
-          child: FilledButton.tonalIcon(
-            onPressed: _copyAll,
-            icon: Icon(
-              _copied ? Icons.check_rounded : Icons.copy_rounded,
-              size: 15,
-            ),
-            label: Text(_copied ? 'Copied' : 'Copy All'),
-            style: FilledButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            ),
+            ],
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
