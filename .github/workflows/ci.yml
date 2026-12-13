@@ -42,6 +42,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # flutter-action unzips the SDK with `unzip`, which GitHub's Windows
+      # images stopped shipping in 20261207 (actions/runner-images#15504).
+      # Remove this once that issue is fixed.
+      - name: Install unzip (Windows)
+        if: matrix.target == 'windows'
+        run: choco install unzip -y --no-progress
+
       # Pinned to the 3.50 line (latest patch) to match local development.
       # A new minor release can deprecate APIs (3.50 deprecated
       # package:flutter/material.dart), and `flutter analyze` fails on the
