@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +10,7 @@ import 'package:hob_markdown_reader/state/reader_controller.dart';
 import 'package:hob_markdown_reader/theme/app_theme.dart';
 import 'package:hob_markdown_reader/ui/reader_screen.dart';
 import 'package:hob_markdown_reader/ui/widgets/app_toolbar.dart';
+import 'package:pdf/pdf.dart';
 
 class MockPrintService extends PrintService {
   bool printDocumentCalled = false;
@@ -40,7 +44,58 @@ DocumentModel createTestDoc({
   );
 }
 
+/// The drawing commands in a PDF, with its compressed streams unpacked.
+String pdfDrawing(List<int> bytes) {
+  final text = latin1.decode(bytes);
+  final drawing = StringBuffer();
+  for (final m in RegExp(r'stream\r?\n').allMatches(text)) {
+    if (text.substring(0, m.start).endsWith('end')) continue;
+    final end = text.indexOf('endstream', m.end);
+    try {
+      drawing.writeln(
+        latin1.decode(zlib.decode(bytes.sublist(m.end, end).toList())),
+      );
+    } on FormatException {
+      // Not a compressed stream.
+    }
+  }
+  return drawing.toString();
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('printed task lists', () {
+    Future<String> draw(String content) async => pdfDrawing(
+      await const PrintService().buildPdf(
+        createTestDoc(fileName: 'tasks.md', content: content),
+        PdfPageFormat.letter,
+      ),
+    );
+
+    // The tick's first stroke in PrintService's checkbox.
+    final tick = RegExp(r'2\.4 5(\.0)? m');
+
+    test('ticked items get a tick and open ones do not', () async {
+      final drawing = await draw('- [x] one\n- [ ] two\n- [x] three\n');
+
+      expect(tick.allMatches(drawing), hasLength(2));
+    });
+
+    test('ticks do not rely on coloured ink', () async {
+      final drawing = await draw('- [x] one\n');
+
+      // Every fill and line colour is a near-black grey.
+      final colors = RegExp(r'([\d.]+) ([\d.]+) ([\d.]+) (?:rg|RG)\b')
+          .allMatches(drawing)
+          .map((m) => [for (var i = 1; i <= 3; i++) double.parse(m[i]!)]);
+      expect(colors, isNotEmpty);
+      for (final color in colors) {
+        expect(color, everyElement(lessThan(0.25)));
+      }
+    });
+  });
+
   group('PrintService HTML Generation Tests', () {
     const printService = PrintService();
 

@@ -83,6 +83,12 @@ class PrintService {
       line-height: 1.3;
     }
 
+    /* Without this, a list with blank lines between its items prints a bullet
+       as well as the checkbox. */
+    li.task-list-item {
+      list-style-type: none;
+    }
+
     code {
       font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
       font-size: 9.5pt;
@@ -168,6 +174,19 @@ class PrintService {
       pw.Font.ttf(await rootBundle.load(asset));
 
   /// Sends the document to the native print dialog as a PDF.
+  Future<bool> printDocument(DocumentModel document) async {
+    try {
+      return await Printing.layoutPdf(
+        name: document.fileName,
+        onLayout: (format) => buildPdf(document, format),
+      );
+    } catch (e) {
+      debugPrint('Error invoking native print: $e');
+      rethrow;
+    }
+  }
+
+  /// Lays the document out as a PDF on [format] pages.
   ///
   /// Body text uses the same Inter faces as the screen, so printouts match the
   /// app. Code is set in the PDF library's built-in Courier: htmltopdfwidgets'
@@ -176,7 +195,11 @@ class PrintService {
   /// trees, arrows, Greek and Cyrillic in code blocks then print in a font of
   /// the same character width instead of as empty boxes. Symbols and emoji
   /// fall back to the bundled Noto faces.
-  Future<bool> printDocument(DocumentModel document) async {
+  @visibleForTesting
+  Future<Uint8List> buildPdf(
+    DocumentModel document,
+    PdfPageFormat format,
+  ) async {
     // U+FE0F is an invisible emoji-presentation selector; no font draws it.
     final html = generateHtml(document).replaceAll('\uFE0F', '');
 
@@ -191,35 +214,57 @@ class PrintService {
     final emoji = await _loadFont('assets/fonts/NotoEmoji-Regular.ttf');
     final fallback = [mono, symbols, emoji];
 
-    try {
-      return await Printing.layoutPdf(
-        name: document.fileName,
-        onLayout: (PdfPageFormat format) async {
-          final pdf = pw.Document();
-          final widgets = await HTMLToPdf().convert(
-            html,
+    final widgets = await HTMLToPdf().convert(
+      html,
+      fontFallback: fallback,
+      tagStyle: const HtmlTagStyle(checkboxBuilder: _buildCheckbox),
+    );
+    final pdf = pw.Document()
+      ..addPage(
+        pw.MultiPage(
+          pageFormat: format,
+          theme: pw.ThemeData.withFont(
+            base: regular,
+            bold: bold,
+            italic: italic,
+            boldItalic: boldItalic,
             fontFallback: fallback,
-          );
-          pdf.addPage(
-            pw.MultiPage(
-              pageFormat: format,
-              theme: pw.ThemeData.withFont(
-                base: regular,
-                bold: bold,
-                italic: italic,
-                boldItalic: boldItalic,
-                fontFallback: fallback,
-              ),
-              build: (context) => widgets,
-            ),
-          );
-          return await pdf.save();
-        },
+          ),
+          build: (context) => widgets,
+        ),
       );
-    } catch (e) {
-      debugPrint('Error invoking native print: $e');
-      rethrow;
-    }
+    return pdf.save();
+  }
+
+  /// A task-list checkbox drawn in dark lines only.
+  ///
+  /// htmltopdfwidgets' own box is a white X on solid blue, so a printer that is
+  /// low on colour ink prints a ticked item as an empty box.
+  static pw.Widget _buildCheckbox(bool isChecked) {
+    const size = 10.0;
+    const color = PdfColor.fromInt(0xff24292f); // the body text colour
+    return pw.Padding(
+      // The bottom space lifts the box to the middle of the text line.
+      padding: const pw.EdgeInsets.only(right: 5, bottom: 2),
+      child: pw.CustomPaint(
+        size: const PdfPoint(size, size),
+        painter: (canvas, _) {
+          canvas
+            ..setStrokeColor(color)
+            ..setLineWidth(0.9)
+            ..drawRRect(0.5, 0.5, size - 1, size - 1, 1.5, 1.5)
+            ..strokePath();
+          if (isChecked) {
+            canvas
+              ..setLineWidth(1.5)
+              ..moveTo(2.4, 5)
+              ..lineTo(4.3, 2.9)
+              ..lineTo(7.7, 7.2)
+              ..strokePath();
+          }
+        },
+      ),
+    );
   }
 
   String _escapeHtml(String text) {
